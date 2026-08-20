@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
 
 permissions:
   contents: write
@@ -15,6 +17,9 @@ jobs:
     timeout-minutes: 90
 
     steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
       - name: Get latest Emacs release tag
         id: emacs-version
         run: |
@@ -70,6 +75,21 @@ jobs:
       - name: Verify Emacs
         run: emacs --version
 
+      - name: Use custom Doom config if present
+        run: |
+          for DIR in "doom" ".config/doom" "."; do
+            if [ -f "$GITHUB_WORKSPACE/$DIR/init.el" ]; then
+              echo "Found custom Doom config in repo at: $DIR"
+              mkdir -p "$HOME/.config/doom"
+              cp -r "$GITHUB_WORKSPACE/$DIR/." "$HOME/.config/doom/"
+              echo "CUSTOM_DOOM_CONFIG=1" >> "$GITHUB_ENV"
+              break
+            fi
+          done
+          if [ "${CUSTOM_DOOM_CONFIG:-0}" != "1" ] && [ ! -f "$HOME/.config/doom/init.el" ]; then
+            echo "No custom Doom config found; doom install will generate defaults"
+          fi
+
       - name: Install Doom Emacs
         run: |
           git clone --depth 1 https://github.com/doomemacs/doomemacs "$HOME/.config/emacs"
@@ -82,25 +102,22 @@ jobs:
       - name: Sync Doom
         run: doom sync
 
-      - name: Zip Doom configs
+      - name: Tar Doom configs
         run: |
-          cd "$HOME/.config"
-          zip -r -y "$GITHUB_WORKSPACE/doom-config.zip" doom
-          zip -r -y "$GITHUB_WORKSPACE/emacs-doom.zip" emacs
+          DATE=$(date -u +%Y.%m.%d)
+          TARBALL="doom-emacs-${EMACS_VERSION}-${DATE}.tar"
+          echo "TARBALL=$TARBALL" >> "$GITHUB_ENV"
+          tar -cf "$GITHUB_WORKSPACE/$TARBALL" -C "$HOME/.config" doom emacs
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: doom-emacs-configs
-          path: |
-            doom-config.zip
-            emacs-doom.zip
+          path: ${{ env.TARBALL }}
 
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_number) }}
           name: Doom Emacs build ${{ github.run_number }}
-          files: |
-            doom-config.zip
-            emacs-doom.zip
+          files: ${{ env.TARBALL }}
