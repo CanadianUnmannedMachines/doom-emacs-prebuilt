@@ -1,0 +1,106 @@
+name: Build Emacs + Doom Emacs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Get latest Emacs release tag
+        id: emacs-version
+        run: |
+          VERSION=$(curl -s "https://api.github.com/repos/emacs-mirror/emacs/tags?per_page=100" \
+            | grep -oP '"name":\s*"emacs-\K[0-9]+\.[0-9]+(\.[0-9]+)?(?=")' \
+            | grep -vP '\.9[0-9]$' \
+            | sort -V | tail -n1)
+          if [ -z "$VERSION" ]; then
+            echo "Failed to determine latest Emacs version" >&2
+            exit 1
+          fi
+          echo "Latest Emacs release: $VERSION"
+          echo "EMACS_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential autoconf texinfo pkg-config \
+            libgnutls28-dev libncurses-dev libgtk-3-dev \
+            libjansson-dev libgccjit-13-dev gcc-13 \
+            libtree-sitter-dev libxpm-dev libjpeg-dev \
+            libpng-dev libgif-dev libtiff-dev librsvg2-dev \
+            libsqlite3-dev libwebp-dev \
+            git ripgrep fd-find
+
+      - name: Cache Emacs build
+        id: cache-emacs
+        uses: actions/cache@v4
+        with:
+          path: ~/emacs-install
+          key: emacs-${{ env.EMACS_VERSION }}-${{ runner.os }}
+
+      - name: Download and build Emacs
+        if: steps.cache-emacs.outputs.cache-hit != 'true'
+        run: |
+          curl -LO "https://ftp.gnu.org/gnu/emacs/emacs-${EMACS_VERSION}.tar.xz"
+          tar xf "emacs-${EMACS_VERSION}.tar.xz"
+          cd "emacs-${EMACS_VERSION}"
+          ./configure \
+            --prefix="$HOME/emacs-install" \
+            --with-native-compilation \
+            --with-tree-sitter \
+            --with-json \
+            --with-modules
+          make -j"$(nproc)"
+          make install
+
+      - name: Add Emacs to PATH
+        run: |
+          echo "$HOME/emacs-install/bin" >> "$GITHUB_PATH"
+
+      - name: Verify Emacs
+        run: emacs --version
+
+      - name: Install Doom Emacs
+        run: |
+          git clone --depth 1 https://github.com/doomemacs/doomemacs "$HOME/.config/emacs"
+          "$HOME/.config/emacs/bin/doom" install --force --no-env
+          echo "$HOME/.config/emacs/bin" >> "$GITHUB_PATH"
+
+      - name: Run doom doctor
+        run: doom doctor || true
+
+      - name: Sync Doom
+        run: doom sync
+
+      - name: Zip Doom configs
+        run: |
+          cd "$HOME/.config"
+          zip -r -y "$GITHUB_WORKSPACE/doom-config.zip" doom
+          zip -r -y "$GITHUB_WORKSPACE/emacs-doom.zip" emacs
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: doom-emacs-configs
+          path: |
+            doom-config.zip
+            emacs-doom.zip
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_number) }}
+          name: Doom Emacs build ${{ github.run_number }}
+          files: |
+            doom-config.zip
+            emacs-doom.zip
