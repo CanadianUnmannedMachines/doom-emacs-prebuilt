@@ -44,6 +44,7 @@ jobs:
             libtree-sitter-dev libxpm-dev libjpeg-dev \
             libpng-dev libgif-dev libtiff-dev librsvg2-dev \
             libsqlite3-dev libwebp-dev \
+            cmake libtool-bin \
             git ripgrep fd-find
 
       - name: Cache Emacs build
@@ -93,6 +94,9 @@ jobs:
       - name: Install Doom Emacs
         run: |
           git clone --depth 1 https://github.com/doomemacs/doomemacs "$HOME/.config/emacs"
+          DOOM_COMMIT=$(git -C "$HOME/.config/emacs" rev-parse --short HEAD)
+          echo "Doom Emacs commit: $DOOM_COMMIT"
+          echo "DOOM_COMMIT=$DOOM_COMMIT" >> "$GITHUB_ENV"
           "$HOME/.config/emacs/bin/doom" install --force --no-env
           echo "$HOME/.config/emacs/bin" >> "$GITHUB_PATH"
 
@@ -107,7 +111,8 @@ jobs:
           DATE=$(date -u +%Y.%m.%d)
           TARBALL="doom-emacs-${EMACS_VERSION}-${DATE}.tar"
           echo "TARBALL=$TARBALL" >> "$GITHUB_ENV"
-          tar -cf "$GITHUB_WORKSPACE/$TARBALL" -C "$HOME/.config" doom emacs
+          tar -chf "$GITHUB_WORKSPACE/$TARBALL" \
+            -C "$HOME/.config" doom emacs
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -118,6 +123,6 @@ jobs:
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_number) }}
-          name: Doom Emacs build ${{ github.run_number }}
+          tag_name: emacs-${{ env.EMACS_VERSION }}-doom-${{ env.DOOM_COMMIT }}
+          name: Emacs ${{ env.EMACS_VERSION }} + Doom ${{ env.DOOM_COMMIT }}
           files: ${{ env.TARBALL }}
